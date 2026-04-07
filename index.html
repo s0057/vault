@@ -53,12 +53,24 @@
     <main>
       <!-- LIST VIEW -->
       <div id="list-view" class="space-y-4">
+        <!-- DB Error State -->
+        <div id="db-error-view" class="hidden text-center py-10 px-6 bg-rose-950/30 rounded-2xl border border-rose-900/50">
+          <div class="w-12 h-12 bg-rose-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
+            <i data-lucide="shield-alert" class="w-6 h-6 text-rose-500"></i>
+          </div>
+          <h3 class="text-lg font-medium text-slate-200 mb-2">Permission Denied</h3>
+          <p class="text-slate-400 text-sm max-w-md mx-auto">
+            Your database rules are blocking access. Please update your Firestore Security Rules in the Firebase Console to allow read and write access.
+          </p>
+        </div>
+
         <!-- Empty State -->
         <div id="empty-state" class="hidden text-center py-16 bg-slate-900/50 rounded-2xl border border-slate-800/50 border-dashed">
           <i data-lucide="file-text" class="w-12 h-12 text-slate-600 mx-auto mb-4"></i>
           <h3 class="text-lg font-medium text-slate-300 mb-1">No secrets yet</h3>
           <p class="text-slate-500 text-sm">Create a secure note to get started.</p>
         </div>
+        
         <!-- Notes Container -->
         <div id="notes-list" class="grid gap-3"></div>
       </div>
@@ -228,6 +240,7 @@
       btnLockAgain: document.getElementById('btn-lock-again'),
       notesList: document.getElementById('notes-list'),
       emptyState: document.getElementById('empty-state'),
+      dbErrorView: document.getElementById('db-error-view'),
       
       formCreate: document.getElementById('form-create'),
       inputTitle: document.getElementById('input-title'),
@@ -322,6 +335,14 @@
         console.error("Error fetching notes:", error);
         views.loading.classList.add('hidden');
         views.appContainer.classList.remove('hidden');
+        
+        // Handle permission errors gracefully in the UI
+        if (error.message.includes('Missing or insufficient permissions')) {
+           ui.emptyState.classList.add('hidden');
+           ui.notesList.classList.add('hidden');
+           ui.dbErrorView.classList.remove('hidden');
+           lucide.createIcons();
+        }
       });
     }
 
@@ -357,6 +378,8 @@
     }
 
     function renderNotesList() {
+      ui.dbErrorView.classList.add('hidden'); // Hide error on successful fetch
+      
       if (notes.length === 0) {
         ui.emptyState.classList.remove('hidden');
         ui.notesList.classList.add('hidden');
@@ -425,6 +448,7 @@
     function goBackToList() {
       selectedNote = null;
       isUnlocked = false;
+      renderNotesList(); // Ensure the list is freshly rendered
       switchView('list');
     }
 
@@ -465,18 +489,32 @@
       ui.submitText.classList.add('hidden');
       ui.submitSpinner.classList.remove('hidden');
 
+      const newNoteData = {
+        title: title,
+        description: desc,
+        password: pwd,
+        createdAt: new Date().toISOString(),
+        creatorId: user.uid
+      };
+
       try {
         const notesRef = collection(db, 'artifacts', appId, 'public', 'data', 'secure_notes');
-        await addDoc(notesRef, {
-          title: title,
-          description: desc,
-          password: pwd,
-          createdAt: new Date().toISOString(),
-          creatorId: user.uid
-        });
+        const docRef = await addDoc(notesRef, newNoteData);
+        
+        // Optimistic UI update: instantly add to the list so you don't have to refresh
+        if (!notes.some(n => n.id === docRef.id)) {
+          notes.unshift({ id: docRef.id, ...newNoteData });
+          notes.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+          renderNotesList();
+        }
+        
         goBackToList();
       } catch (err) {
         console.error("Error creating note:", err);
+        // Display an alert or UI element if write fails
+        if (err.message.includes('Missing or insufficient permissions')) {
+            alert("Permission Denied: Could not save note. Please check your Firestore Security Rules.");
+        }
       } finally {
         ui.btnSubmitCreate.disabled = false;
         ui.submitText.classList.remove('hidden');
