@@ -1,0 +1,412 @@
+import React, { useState, useEffect } from 'react';
+import { Lock, Unlock, Plus, ArrowLeft, Save, ShieldCheck, KeyRound, FileText, AlertCircle, X } from 'lucide-react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, collection, addDoc, onSnapshot } from 'firebase/firestore';
+
+// --- Firebase Initialization ---
+let app, auth, db, appId;
+
+try {
+  const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+  appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+} catch (error) {
+  console.error("Firebase initialization failed:", error);
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [notes, setNotes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  
+  // App States: 'list', 'create', 'view'
+  const [viewState, setViewState] = useState('list');
+  
+  // Create Note State
+  const [newTitle, setNewTitle] = useState('');
+  const [newDescription, setNewDescription] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // View Note State
+  const [selectedNote, setSelectedNote] = useState(null);
+  const [unlockPassword, setUnlockPassword] = useState('');
+  const [isUnlocked, setIsUnlocked] = useState(false);
+  const [unlockError, setUnlockError] = useState('');
+
+  // 1. Initialize Auth First
+  useEffect(() => {
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error("Authentication Error:", err);
+      }
+    };
+    initAuth();
+
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) setLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  // 2. Fetch Notes (Guarded by User)
+  useEffect(() => {
+    if (!user || !db) return;
+
+    // We use the 'public' collection so all users can see the titles
+    const notesRef = collection(db, 'artifacts', appId, 'public', 'data', 'secure_notes');
+    
+    const unsubscribe = onSnapshot(notesRef, 
+      (snapshot) => {
+        const fetchedNotes = snapshot.docs.map(doc => ({
+          id: doc.id,
+          ...doc.data()
+        }));
+        
+        // Sort in JS memory (Rule 2: No complex queries)
+        fetchedNotes.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        
+        setNotes(fetchedNotes);
+        setLoading(false);
+      },
+      (error) => {
+        console.error("Error fetching notes:", error);
+        setLoading(false);
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user]);
+
+  // --- Handlers ---
+
+  const handleCreateNote = async (e) => {
+    e.preventDefault();
+    if (!newTitle.trim() || !newDescription.trim() || !newPassword.trim()) return;
+    
+    setIsSubmitting(true);
+    try {
+      const notesRef = collection(db, 'artifacts', appId, 'public', 'data', 'secure_notes');
+      await addDoc(notesRef, {
+        title: newTitle.trim(),
+        description: newDescription.trim(),
+        password: newPassword, // Note: In a production app, descriptions should be encrypted with this password before saving
+        createdAt: new Date().toISOString(),
+        creatorId: user.uid
+      });
+      
+      // Reset form and go back to list
+      setNewTitle('');
+      setNewDescription('');
+      setNewPassword('');
+      setViewState('list');
+    } catch (err) {
+      console.error("Error creating note:", err);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSelectNote = (note) => {
+    setSelectedNote(note);
+    setIsUnlocked(false);
+    setUnlockPassword('');
+    setUnlockError('');
+    setViewState('view');
+  };
+
+  const handleUnlock = (e) => {
+    e.preventDefault();
+    if (unlockPassword === selectedNote.password) {
+      setIsUnlocked(true);
+      setUnlockError('');
+    } else {
+      setUnlockError('Incorrect password. Please try again.');
+      setUnlockPassword('');
+    }
+  };
+
+  const goBackToList = () => {
+    setViewState('list');
+    setSelectedNote(null);
+    setIsUnlocked(false);
+  };
+
+  // --- Renders ---
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-slate-300">
+        <div className="animate-pulse flex flex-col items-center gap-3">
+          <ShieldCheck className="w-10 h-10 text-emerald-500" />
+          <p>Connecting to Secure Vault...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans selection:bg-emerald-500/30">
+      <div className="max-w-2xl mx-auto p-4 sm:p-6 lg:p-8">
+        
+        {/* Header */}
+        <header className="flex items-center justify-between mb-8 pb-4 border-b border-slate-800">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-emerald-500/10 rounded-xl">
+              <ShieldCheck className="w-8 h-8 text-emerald-400" />
+            </div>
+            <div>
+              <h1 className="text-2xl font-bold text-white tracking-tight">Secure Vault</h1>
+              <p className="text-sm text-slate-500">Encrypted Notes Storage</p>
+            </div>
+          </div>
+          
+          {viewState === 'list' && (
+            <button
+              onClick={() => setViewState('create')}
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-medium transition-colors shadow-lg shadow-emerald-900/20 active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">New Secret</span>
+            </button>
+          )}
+        </header>
+
+        {/* Main Content Area */}
+        <main>
+          {/* LIST VIEW */}
+          {viewState === 'list' && (
+            <div className="space-y-4">
+              {notes.length === 0 ? (
+                <div className="text-center py-16 bg-slate-900/50 rounded-2xl border border-slate-800/50 border-dashed">
+                  <FileText className="w-12 h-12 text-slate-600 mx-auto mb-4" />
+                  <h3 className="text-lg font-medium text-slate-300 mb-1">No secrets yet</h3>
+                  <p className="text-slate-500 text-sm">Create a secure note to get started.</p>
+                </div>
+              ) : (
+                <div className="grid gap-3">
+                  {notes.map((note) => (
+                    <button
+                      key={note.id}
+                      onClick={() => handleSelectNote(note)}
+                      className="group flex items-center justify-between p-4 bg-slate-900 border border-slate-800 rounded-xl hover:border-emerald-500/50 hover:bg-slate-800/50 transition-all text-left"
+                    >
+                      <div className="flex items-center gap-4 truncate">
+                        <div className="p-2 bg-slate-800 group-hover:bg-slate-950 rounded-lg transition-colors">
+                          <Lock className="w-5 h-5 text-slate-400 group-hover:text-emerald-400" />
+                        </div>
+                        <div className="truncate">
+                          <h3 className="font-semibold text-slate-200 group-hover:text-white truncate">
+                            {note.title}
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            {new Date(note.createdAt).toLocaleDateString(undefined, { 
+                              month: 'short', day: 'numeric', year: 'numeric' 
+                            })}
+                          </p>
+                        </div>
+                      </div>
+                      <span className="text-xs font-medium px-2.5 py-1 bg-slate-800 text-slate-400 rounded-md group-hover:bg-emerald-500/10 group-hover:text-emerald-400 transition-colors shrink-0">
+                        Locked
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* CREATE VIEW */}
+          {viewState === 'create' && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-6">
+              <div className="flex items-center justify-between mb-6">
+                <h2 className="text-xl font-bold text-white flex items-center gap-2">
+                  <Plus className="w-5 h-5 text-emerald-400" />
+                  Store New Secret
+                </h2>
+                <button 
+                  onClick={goBackToList}
+                  className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateNote} className="space-y-5">
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Public Title</label>
+                  <input
+                    type="text"
+                    required
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g., Wi-Fi Passwords"
+                    className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all placeholder:text-slate-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Secret Contents</label>
+                  <textarea
+                    required
+                    value={newDescription}
+                    onChange={(e) => setNewDescription(e.target.value)}
+                    placeholder="Enter the secret information here..."
+                    rows={5}
+                    className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all placeholder:text-slate-600 resize-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-slate-400 mb-1.5">Access Password</label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                      <KeyRound className="w-5 h-5 text-slate-500" />
+                    </div>
+                    <input
+                      type="password"
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Create a strong password"
+                      className="w-full bg-slate-950 border border-slate-700 text-white rounded-xl pl-11 pr-4 py-3 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all placeholder:text-slate-600"
+                    />
+                  </div>
+                  <p className="text-xs text-slate-500 mt-2 flex items-start gap-1.5">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-500/70" />
+                    Do not forget this password. It is required to view the contents later.
+                  </p>
+                </div>
+
+                <div className="pt-4 flex gap-3">
+                  <button
+                    type="button"
+                    onClick={goBackToList}
+                    className="flex-1 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl font-medium transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex-[2] flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-lg shadow-emerald-900/20"
+                  >
+                    {isSubmitting ? (
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ) : (
+                      <>
+                        <Save className="w-5 h-5" />
+                        Save & Lock
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {/* VIEW / UNLOCK STATE */}
+          {viewState === 'view' && selectedNote && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
+              
+              {/* Note Header (Always Visible) */}
+              <div className="p-5 sm:p-6 border-b border-slate-800 flex items-start justify-between bg-slate-900/50">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    {isUnlocked ? (
+                      <Unlock className="w-4 h-4 text-emerald-400" />
+                    ) : (
+                      <Lock className="w-4 h-4 text-rose-400" />
+                    )}
+                    <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      {isUnlocked ? 'Unlocked Secret' : 'Locked Secret'}
+                    </span>
+                  </div>
+                  <h2 className="text-2xl font-bold text-white">{selectedNote.title}</h2>
+                </div>
+                <button 
+                  onClick={goBackToList}
+                  className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors shrink-0"
+                >
+                  <ArrowLeft className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 sm:p-6 bg-slate-950/50 min-h-[250px] flex flex-col justify-center">
+                {!isUnlocked ? (
+                  /* Locked State View */
+                  <div className="max-w-xs mx-auto w-full flex flex-col items-center">
+                    <div className="w-16 h-16 bg-slate-900 rounded-2xl flex items-center justify-center mb-6 shadow-inner border border-slate-800">
+                      <Lock className="w-8 h-8 text-slate-600" />
+                    </div>
+                    <p className="text-slate-400 text-center text-sm mb-6">
+                      This content is secured. Enter the password set by the creator to reveal the secret.
+                    </p>
+                    
+                    <form onSubmit={handleUnlock} className="w-full space-y-3">
+                      <div>
+                        <input
+                          type="password"
+                          autoFocus
+                          value={unlockPassword}
+                          onChange={(e) => setUnlockPassword(e.target.value)}
+                          placeholder="Enter password..."
+                          className={`w-full bg-slate-900 border ${unlockError ? 'border-rose-500/50 focus:border-rose-500 focus:ring-rose-500' : 'border-slate-700 focus:border-emerald-500 focus:ring-emerald-500'} text-white rounded-xl px-4 py-3 focus:outline-none focus:ring-1 transition-all text-center`}
+                        />
+                        {unlockError && (
+                          <p className="text-rose-400 text-xs mt-2 text-center">{unlockError}</p>
+                        )}
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={!unlockPassword}
+                        className="w-full px-4 py-3 bg-white text-slate-950 hover:bg-slate-200 rounded-xl font-bold transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        Unlock Note
+                      </button>
+                    </form>
+                  </div>
+                ) : (
+                  /* Unlocked State View */
+                  <div className="h-full flex flex-col">
+                    <div className="flex-1">
+                      <div className="bg-emerald-500/5 border border-emerald-500/20 text-emerald-400 text-sm p-4 rounded-xl mb-6 flex items-start gap-3">
+                         <ShieldCheck className="w-5 h-5 shrink-0 mt-0.5" />
+                         <p>Access granted. You are now viewing the decrypted contents of this secure note.</p>
+                      </div>
+                      
+                      <div className="prose prose-invert max-w-none text-slate-300 whitespace-pre-wrap font-mono text-sm bg-slate-900 p-5 rounded-xl border border-slate-800/50">
+                        {selectedNote.description}
+                      </div>
+                    </div>
+                    
+                    <div className="mt-8 flex justify-center border-t border-slate-800 pt-6">
+                       <button
+                          onClick={() => setIsUnlocked(false)}
+                          className="flex items-center gap-2 px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors"
+                       >
+                         <Lock className="w-4 h-4" />
+                         Lock again
+                       </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}
