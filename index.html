@@ -172,8 +172,12 @@
               </div>
             </div>
             
-            <div class="mt-8 flex justify-center border-t border-slate-800 pt-6">
-               <button id="btn-lock-again" class="flex items-center gap-2 px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors">
+            <div class="mt-8 flex justify-between items-center border-t border-slate-800 pt-6">
+               <button id="btn-delete-secret" class="flex items-center gap-2 px-4 py-2 text-sm text-rose-500 hover:bg-rose-500/10 hover:text-rose-400 rounded-lg transition-colors">
+                 <i data-lucide="trash-2" class="w-4 h-4"></i>
+                 Delete
+               </button>
+               <button id="btn-lock-again" class="flex items-center gap-2 px-4 py-2 text-sm text-slate-400 hover:bg-slate-800 hover:text-white rounded-lg transition-colors">
                  <i data-lucide="lock" class="w-4 h-4"></i>
                  Lock again
                </button>
@@ -189,7 +193,7 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-app.js";
     import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-analytics.js";
     import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-auth.js";
-    import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
+    import { getFirestore, collection, addDoc, onSnapshot, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
 
     // Initialize Lucide Icons
     lucide.createIcons();
@@ -238,6 +242,7 @@
       btnCancelCreate: document.getElementById('btn-cancel-create'),
       btnBackView: document.getElementById('btn-back-view'),
       btnLockAgain: document.getElementById('btn-lock-again'),
+      btnDeleteSecret: document.getElementById('btn-delete-secret'),
       notesList: document.getElementById('notes-list'),
       emptyState: document.getElementById('empty-state'),
       dbErrorView: document.getElementById('db-error-view'),
@@ -429,6 +434,9 @@
           <i data-lucide="unlock" class="w-4 h-4 text-emerald-400"></i>
           <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Unlocked Secret</span>
         `;
+        // Reset delete button state
+        ui.btnDeleteSecret.innerHTML = '<i data-lucide="trash-2" class="w-4 h-4"></i> Delete';
+        ui.btnDeleteSecret.disabled = false;
       } else {
         ui.lockedUI.classList.remove('hidden');
         ui.unlockedUI.classList.add('hidden');
@@ -474,6 +482,32 @@
     ui.btnLockAgain.addEventListener('click', () => {
       isUnlocked = false;
       renderViewNote();
+    });
+
+    ui.btnDeleteSecret.addEventListener('click', async () => {
+      if (!selectedNote) return;
+
+      const originalHtml = ui.btnDeleteSecret.innerHTML;
+      ui.btnDeleteSecret.innerHTML = '<div class="w-4 h-4 border-2 border-rose-500/30 border-t-rose-500 rounded-full animate-spin"></div> Deleting...';
+      ui.btnDeleteSecret.disabled = true;
+
+      try {
+        const noteRef = doc(db, 'artifacts', appId, 'public', 'data', 'secure_notes', selectedNote.id);
+        await deleteDoc(noteRef);
+        
+        // Optimistic UI update: instantly remove from the list
+        notes = notes.filter(n => n.id !== selectedNote.id);
+        
+        goBackToList();
+      } catch (err) {
+        console.error("Error deleting note:", err);
+        ui.btnDeleteSecret.innerHTML = originalHtml;
+        ui.btnDeleteSecret.disabled = false;
+        lucide.createIcons();
+        if (err.message.includes('Missing or insufficient permissions')) {
+            alert("Permission Denied: Could not delete note. Please check your Firestore Security Rules.");
+        }
+      }
     });
 
     ui.formCreate.addEventListener('submit', async (e) => {
