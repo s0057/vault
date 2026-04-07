@@ -21,10 +21,11 @@
 <body class="bg-slate-950 text-slate-200 font-sans selection:bg-emerald-500/30 min-h-screen">
 
   <!-- Loading State -->
-  <div id="loading-view" class="min-h-screen flex items-center justify-center text-slate-300">
-    <div class="animate-pulse flex flex-col items-center gap-3">
-      <i data-lucide="shield-check" class="w-10 h-10 text-emerald-500"></i>
-      <p>Connecting to Secure Vault...</p>
+  <div id="loading-view" class="min-h-screen flex items-center justify-center text-slate-300 px-4">
+    <div class="flex flex-col items-center gap-3">
+      <i id="loading-icon" data-lucide="shield-check" class="w-10 h-10 text-emerald-500 animate-pulse"></i>
+      <p id="loading-text" class="animate-pulse">Connecting to Secure Vault...</p>
+      <p id="auth-error-text" class="hidden text-rose-400 text-sm max-w-md text-center mt-4 border border-rose-500/20 bg-rose-500/10 p-4 rounded-xl"></p>
     </div>
   </div>
 
@@ -173,9 +174,10 @@
   </div>
 
   <script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-app.js";
+    import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-analytics.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-auth.js";
+    import { getFirestore, collection, addDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.11.0/firebase-firestore.js";
 
     // Initialize Lucide Icons
     lucide.createIcons();
@@ -188,10 +190,20 @@
     let viewState = 'list'; // 'list', 'create', 'view'
 
     // Firebase Setup
-    let app, auth, db, appId;
+    let app, auth, db, appId, analytics;
     try {
-      const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+      const firebaseConfig = {
+        apiKey: process.env.APIKEY, // Inject this during your GitHub Action build step
+        authDomain: "vault-4d4be.firebaseapp.com",
+        projectId: "vault-4d4be",
+        storageBucket: "vault-4d4be.firebasestorage.app",
+        messagingSenderId: "851938743689",
+        appId: "1:851938743689:web:2b46ca88ad8fd4a2967d58",
+        measurementId: "G-VKFD7XS9JQ"
+      };
+
       app = initializeApp(firebaseConfig);
+      analytics = getAnalytics(app);
       auth = getAuth(app);
       db = getFirestore(app);
       appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
@@ -240,12 +252,40 @@
     async function initAuth() {
       try {
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
+          try {
+            // The __initial_auth_token is provided by the preview environment for its default project.
+            // Since we're using your custom Firebase config, this token will throw an error.
+            // We'll attempt it anyway, and cleanly fall back to anonymous auth if it fails.
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } catch (tokenErr) {
+            console.warn("Custom token failed (expected since you are using a custom Firebase config). Falling back to anonymous auth...");
+            await signInAnonymously(auth);
+          }
         } else {
           await signInAnonymously(auth);
         }
       } catch (err) {
         console.error("Authentication Error:", err);
+        const loadingIcon = document.getElementById('loading-icon');
+        const loadingText = document.getElementById('loading-text');
+        const errorText = document.getElementById('auth-error-text');
+        
+        if (loadingIcon) {
+          loadingIcon.classList.remove('animate-pulse', 'text-emerald-500');
+          loadingIcon.classList.add('text-rose-500');
+          loadingIcon.setAttribute('data-lucide', 'alert-triangle');
+          lucide.createIcons();
+        }
+        
+        if (loadingText) {
+          loadingText.textContent = "Authentication Failed";
+          loadingText.classList.remove('animate-pulse');
+        }
+        
+        if (errorText) {
+          errorText.textContent = "Please ensure 'Anonymous' sign-in is enabled in your Firebase Console (Authentication > Sign-in method). Error details: " + err.message;
+          errorText.classList.remove('hidden');
+        }
       }
     }
     
